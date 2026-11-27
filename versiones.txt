@@ -1,4 +1,0 @@
-hassam@hassam ~ % node -v
-v24.11.1
-hassam@hassam ~ % npm -v
-11.6.2
