@@ -1,71 +1,33 @@
 require('dotenv').config({ quiet: true });
-const http = require('http');
+const express = require('express');
+const HttpError = require('./routes/setup/servicios/helpers/HttpError');
+const rutas = require('./routes/setup/routes_setup');
+const app = express();
 
-const productos = [
-  { id: 1, nombre: 'chuleta', precio: 100 },
-  { id: 2, nombre: 'bisteck', precio: 200 },
-  { id: 3, nombre: 'rib eye', precio: 300 },
-];
+app.use((req, res, next) => {
+  req.requestTime = new Date();
+  console.log(`${req.method} ${req.url} ${req.requestTime.toISOString()}`);
+  next();
+});
+app.use(express.json());
 
-const servidor = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  const pathName = url.pathname;
-  if (req.method === 'GET') {
-    if (pathName === '/') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ mensaje: 'Bienvenido a CarniSys' }));
-      return;
-    }
-    if (pathName === '/productos') {
-      const maxAntesConvertir = url.searchParams.get('max');
-      const max = Number(maxAntesConvertir);
+app.use(rutas);
 
-      if (maxAntesConvertir === null) {
-        // No mandaron max
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            productos: productos,
-          }),
-        );
-        return;
-      }
+app.use((req, res) => {
+  //res.status(404).json({ error: 'No encontrado' });
+  throw new HttpError(404, 'No encontrado');
+});
 
-      if (maxAntesConvertir === '') {
-        // Mandaron max como ""
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            error: 'Falta parametro',
-          }),
-        );
-        return;
-      }
-
-      if (!Number.isNaN(max)) {
-        // Max es un numero
-        const prodMax = productos.filter((prod) => prod.precio <= max);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            productos: prodMax,
-          }),
-        );
-        return;
-      }
-
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Valor invalido en max' }));
-      return;
-    }
-  }
-
-  res.writeHead(404, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ error: 'No encontrado' }));
+app.use((err, req, res, next) => {
+  const status = err.status ?? 500;
+  if (status === 500) console.error(err);
+  res.status(status).json({
+    error: status === 500 ? 'Error interno del servidor' : err.message,
+  });
 });
 
 function escuchar(puerto) {
-  servidor.listen(puerto, () => {
+  app.listen(puerto, () => {
     console.log(`Servidor escuchando en http://localhost:${puerto}`);
   });
 }
