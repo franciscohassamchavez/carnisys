@@ -4,20 +4,23 @@ const HttpError = require('./routes/setup/servicios/helpers/HttpError');
 const rutas = require('./routes/setup/routes_setup');
 const app = express();
 
+// logger
 app.use((req, res, next) => {
   req.requestTime = new Date();
   console.log(`${req.method} ${req.url} ${req.requestTime.toISOString()}`);
   next();
 });
+
 app.use(express.json());
 
 app.use(rutas);
 
+// Para que no arroje el error como pagina si no existe la ruta
 app.use((req, res) => {
-  //res.status(404).json({ error: 'No encontrado' });
   throw new HttpError(404, 'No encontrado');
 });
 
+// Manejador de errores
 app.use((err, req, res, next) => {
   const status = err.status ?? 500;
   if (status === 500) console.error(err);
