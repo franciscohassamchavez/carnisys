@@ -54,4 +54,20 @@ INSERT INTO inventario (id_sucursal, id_producto, existencia) VALUES
   (2, 1, 600.123),
   (2, 2, 700.123);
 
+CREATE TABLE ventas (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  id_sucursal INT NOT NULL,
+  fecha DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  total DECIMAL(10, 2) NOT NULL DEFAULT 0,
+  FOREIGN KEY (id_sucursal) REFERENCES sucursales(id)
+);
 
+CREATE TABLE venta_detalle (
+  id_venta INT NOT NULL,
+  id_producto INT NOT NULL,
+  cantidad DECIMAL(10, 3) NOT NULL,
+  precio_unitario DECIMAL(10, 2) NOT NULL,
+  PRIMARY KEY (id_venta, id_producto),
+  FOREIGN KEY (id_venta) REFERENCES ventas(id),
+  FOREIGN KEY (id_producto) REFERENCES productos(id)
+);

@@ -1,6 +1,7 @@
 const express = require('express');
 const HttpError = require('./servicios/helpers/HttpError');
-const { query } = require('./dbconn/dbconn');
+const validarId = require('./servicios/helpers/validarID');
+const { query, getConnection } = require('./dbconn/dbconn');
 const router = express.Router();
 
 const selectProductosCategoria = `SELECT p.id, p.nombre, p.precio, c.nombre AS categoria
@@ -45,13 +46,7 @@ router.get('/categorias', async (req, res) => {
 });
 
 router.get('/sucursales/:id/inventario', async (req, res) => {
-  const idAntesConvertir = req.params.id;
-  const id = Number(idAntesConvertir);
-
-  // id no es un numero
-  if (Number.isNaN(id)) {
-    throw new HttpError(400, 'Valor invalido en id');
-  }
+  const id = validarId(req.params.id);
 
   const sucursalRows = await query('SELECT * FROM sucursales WHERE id = ?', [
     id,
@@ -70,14 +65,25 @@ JOIN inventario i ON i.id_producto = p.id WHERE i.id_sucursal = ?`,
   res.json({ sucursal: sucursalRows[0], inventario: rows });
 });
 
-router.get('/productos/:id', async (req, res) => {
-  const idAntesConvertir = req.params.id;
-  const id = Number(idAntesConvertir);
+router.get('/ventas/:id', async (req, res) => {
+  const id = validarId(req.params.id);
 
-  // id no es un numero
-  if (Number.isNaN(id)) {
-    throw new HttpError(400, 'Valor invalido en id');
+  const venta = await query(`SELECT * FROM ventas WHERE id = ?`, [id]);
+
+  if (venta.length === 0) {
+    throw new HttpError(404, 'Venta no encontrada');
   }
+
+  const ventaDetalle = await query(
+    `SELECT *, (cantidad * precio_unitario) AS subtotal  FROM venta_detalle WHERE id_venta = ?`,
+    [id],
+  );
+
+  res.json({ venta: venta[0], detalle: ventaDetalle });
+});
+
+router.get('/productos/:id', async (req, res) => {
+  const id = validarId(req.params.id);
 
   const rows = await query(`${selectProductosCategoria} WHERE p.id = ?`, [id]);
 
@@ -136,6 +142,149 @@ router.post('/productos', async (req, res) => {
       throw new HttpError(400, 'Error en el id de la categoria, no existe');
     }
     throw err;
+  }
+});
+
+router.post('/ventas', async (req, res) => {
+  if (req.body === undefined) {
+    throw new HttpError(400, 'Falta el body');
+  }
+
+  const { id_sucursal, productos } = req.body;
+  const idSucursalConvertido = Number(id_sucursal);
+
+  if (id_sucursal === undefined) {
+    throw new HttpError(400, 'Falta el id de la sucursal');
+  }
+
+  if (idSucursalConvertido <= 0 || !Number.isInteger(idSucursalConvertido)) {
+    throw new HttpError(400, 'Error en el id de la sucursal');
+  }
+
+  if (!Array.isArray(productos) || productos.length === 0) {
+    throw new HttpError(400, 'Error en la lista de productos');
+  }
+
+  for (const producto of productos) {
+    if (producto === null) {
+      throw new HttpError(400, 'Error, un producto esta vacio');
+    }
+
+    const idProductoConvertido = Number(producto.id_producto);
+    if (idProductoConvertido <= 0 || !Number.isInteger(idProductoConvertido)) {
+      throw new HttpError(400, 'Error, valor invalido en un id_producto');
+    }
+
+    const cantidadProductoConvertida = Number(producto.cantidad);
+    if (
+      cantidadProductoConvertida <= 0 ||
+      Number.isNaN(cantidadProductoConvertida)
+    ) {
+      throw new HttpError(400, 'Error, valor invalido en una cantidad');
+    }
+  }
+
+  const revisarIDSucursal = await query(
+    `SELECT * FROM sucursales WHERE id = ?`,
+    [idSucursalConvertido],
+  );
+
+  if (revisarIDSucursal.length === 0) {
+    throw new HttpError(400, 'Error, sucursal inexistente');
+  }
+
+  const conn = await getConnection();
+
+  try {
+    await conn.beginTransaction();
+
+    const [resultadoInsertarVenta] = await conn.query(
+      `
+    INSERT INTO ventas (id_sucursal) VALUES (?)`,
+      [idSucursalConvertido],
+    );
+
+    const idVenta = resultadoInsertarVenta.insertId;
+
+    for (const producto of productos) {
+      const idProductoConvertido = Number(producto.id_producto);
+      const cantidadProductoConvertida = Number(producto.cantidad);
+
+      const [restaInventario] = await conn.query(
+        `UPDATE inventario SET existencia = existencia - ?
+    WHERE id_sucursal = ? AND id_producto = ? AND existencia >= ?`,
+        [
+          cantidadProductoConvertida,
+          idSucursalConvertido,
+          idProductoConvertido,
+          cantidadProductoConvertida,
+        ],
+      );
+      if (restaInventario.affectedRows === 0) {
+        const [rowsInventario] = await conn.query(
+          `SELECT * FROM inventario WHERE id_producto = ? AND id_sucursal = ?`,
+          [idProductoConvertido, idSucursalConvertido],
+        );
+
+        if (rowsInventario.length === 0) {
+          throw new HttpError(409, 'No existe el producto en la sucursal');
+        }
+        throw new HttpError(409, 'No alcanza la existencia en la sucursal');
+      }
+
+      const [resultadoPrecioUnitario] = await conn.query(
+        `SELECT precio FROM productos WHERE id = ?`,
+        [idProductoConvertido],
+      );
+      const precioUnitario = resultadoPrecioUnitario[0].precio;
+      await conn.query(
+        `INSERT INTO venta_detalle (id_venta, id_producto, cantidad, precio_unitario) 
+        VALUES (?, ?, ?, ?)`,
+        [
+          idVenta,
+          idProductoConvertido,
+          cantidadProductoConvertida,
+          precioUnitario,
+        ],
+      );
+    }
+    // Calcular el total de la venta
+    const [resultadoTotal] = await conn.query(
+      `SELECT SUM(cantidad * precio_unitario) AS total
+    FROM venta_detalle
+    WHERE id_venta = ?`,
+      [idVenta],
+    );
+
+    const total = resultadoTotal[0].total;
+
+    // actualizar total venta
+    await conn.query(`UPDATE ventas SET total = ? WHERE id = ?`, [
+      total,
+      idVenta,
+    ]);
+
+    const [venta] = await conn.query(`SELECT * FROM ventas WHERE id = ?`, [
+      idVenta,
+    ]);
+
+    const [ventaDetalle] = await conn.query(
+      `SELECT * FROM venta_detalle WHERE id_venta = ?`,
+      [idVenta],
+    );
+
+    await conn.commit();
+    res.status(201).json({ venta: venta[0], detalle: ventaDetalle });
+  } catch (err) {
+    await conn.rollback();
+
+    if (err.code === 'ER_DUP_ENTRY') {
+      throw new HttpError(400, 'Error, producto duplicado en una misma venta');
+    }
+
+    throw err;
+  } finally {
+    conn.release();
   }
 });
 

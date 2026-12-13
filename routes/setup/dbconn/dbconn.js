@@ -20,4 +20,8 @@ async function query(sql, params) {
   }
 }
 
-module.exports = { query };
+async function getConnection() {
+  return pool.getConnection(); // presta una conexión del pool
+}
+
+module.exports = { query, getConnection };
